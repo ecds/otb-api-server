@@ -9,6 +9,12 @@
 threads_count = ENV.fetch('RAILS_MAX_THREADS') { 5 }
 threads threads_count, threads_count
 
+# Separate processes, so one stuck or busy request can't hold up every other
+# request, the health check included. Each takes its own share of memory and
+# database connections (threads per worker); 0 runs a single process.
+workers ENV.fetch('WEB_CONCURRENCY') { 2 }.to_i
+preload_app! if ENV.fetch('WEB_CONCURRENCY') { 2 }.to_i.positive?
+
 # Specifies the `port` that Puma will listen on to receive requests; default is 3000.
 #
 port ENV.fetch('PORT') { 3000 }

@@ -47,12 +47,14 @@ Rails.application.configure do
   # Force all access to the app over SSL, use Strict-Transport-Security, and use secure cookies.
   # config.force_ssl = true
 
-  # Use the lowest log level to ensure availability of diagnostic information
-  # when problems arise.
-  config.log_level = :error
+  # One "Completed ... in Nms" line per request, so slow requests show up.
+  # LOG_LEVEL overrides it, e.g. "error" to go quiet again.
+  config.log_level = ENV.fetch('LOG_LEVEL', 'info').to_sym
   config.active_record.logger = nil
-  # Prepend all log lines with the following tags.
-  config.log_tags = [:request_id]
+  # Request id and client IP on each line, to follow a request and spot floods.
+  config.log_tags = [:request_id, :remote_ip]
+  # The load balancer checks this every few seconds; keep it out of the log.
+  config.silence_healthcheck_path = '/health'
 
   # Use a different cache store in production.
   # config.cache_store = :mem_cache_store

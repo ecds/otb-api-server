@@ -68,6 +68,9 @@ class Tour < ContentBase
   before_save :check_for_overlay
   before_save :check_published
   after_save :ensure_slug
+  # The site's own index entry lists its published tours, for the public
+  # list of sites, so it's refreshed when that list could change.
+  after_commit :reindex_tour_set, if: :changes_site_listing?
   after_create :add_modes
 
   scope :published, -> { where(published: true) }
@@ -320,6 +323,17 @@ class Tour < ContentBase
   end
 
   private
+
+  def changes_site_listing?
+    destroyed? || saved_changes.keys.intersect?(['published', 'title', 'is_geo'])
+  end
+
+  def reindex_tour_set
+    tour_set = TourSet.find_by(subdir: Apartment::Tenant.current)
+    return unless tour_set
+
+    ReindexJob.perform_later(tenant: tour_set.subdir, class_name: 'TourSet', id: tour_set.id)
+  end
 
   def ensure_slug
     tour_slug = title.parameterize_intl

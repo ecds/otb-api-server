@@ -26,39 +26,26 @@ class TourSet < ApplicationRecord
   has_many :subdir_histories, class_name: 'TourSetSubdirHistory', dependent: :destroy
 
   def published_tours
-    Apartment::Tenant.switch!(subdir)
-    tours = []
-    Tour.published.has_stops.each do |t|
-      tour = {
-        title: t.title,
-        slug: t.slug,
-        location: { lat: t.bounds[:centerLat], lng: t.bounds[:centerLng] },
-      }
-      tours.push(tour)
-    end
-
-    Apartment::Tenant.switch!('public')
-    tours
-  rescue Apartment::TenantNotFound => _e
-    logger.warn('Tenant not found.')
+    tour_summaries.map { |t| t.except(:center, :is_geo) }
   end
 
   def mapable_tours
-    Apartment::Tenant.switch!(subdir)
-    tours = []
-    Tour.published.has_stops.mapable.each do |t|
-      tour = {
-        title: t.title,
-        slug: t.slug,
-        center: { lat: t.bounds[:centerLat], lng: t.bounds[:centerLng] },
-      }
-      tours.push(tour)
-    end
+    tour_summaries.select { |t| t[:is_geo] }.map { |t| t.except(:location, :is_geo) }
+  end
 
-    Apartment::Tenant.switch!('public')
-    tours
+  # Published tours with stops, read in one go per site and kept for this
+  # object: listing every site asks for these several times each, and the
+  # bounds need every stop.
+  def tour_summaries
+    @tour_summaries ||= Apartment::Tenant.switch(subdir) do
+      Tour.published.has_stops.includes(:map_overlay, tour_stops: :stop).map do |t|
+        center = { lat: t.bounds[:centerLat], lng: t.bounds[:centerLng] }
+        { title: t.title, slug: t.slug, location: center, center:, is_geo: t.is_geo }
+      end
+    end
   rescue Apartment::TenantNotFound => _e
     logger.warn('Tenant not found.')
+    []
   end
 
   def logo_url
@@ -69,7 +56,7 @@ class TourSet < ApplicationRecord
   end
 
   def should_index?
-    published_tours.count > 0
+    tour_summaries.any?
   end
 
   def preview_data
@@ -144,7 +131,18 @@ class TourSet < ApplicationRecord
         "INSERT INTO schema_migrations (version) VALUES ('#{version}') ON CONFLICT DO NOTHING",
       )
     end
+    create_search_indexes
     Apartment::Tenant.reset
+  end
+
+  # Builds the new site's empty search indexes with the app's mappings.
+  # Otherwise the first record indexed makes Elasticsearch create the index
+  # and guess the field types, and slugs become text that exact lookups miss.
+  def create_search_indexes
+    # Searchable models kept in each site's schema, each with its own index.
+    [Tour, VoiceOver].each(&:reindex)
+  rescue StandardError => e
+    Rails.logger.error("Could not create search indexes for #{subdir}: #{e.message}")
   end
 
   def create_defaults

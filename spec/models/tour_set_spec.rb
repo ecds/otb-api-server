@@ -11,6 +11,56 @@ RSpec.describe(TourSet, type: :model) do
     expect(Mode.count).to(eq(4))
   end
 
+  it "builds the new site's search indexes with exact-match slugs" do
+    tour_set = create(:tour_set)
+    Apartment::Tenant.switch!(tour_set.subdir)
+    mapping = Tour.search_index.mapping.values.first.dig('mappings', 'properties', 'slugs')
+    expect(mapping).to(include('type' => 'keyword'))
+  ensure
+    Apartment::Tenant.reset
+  end
+
+  it 'lists published tours with stops, and which of them are mapable' do
+    tour_set = create(:tour_set)
+    Apartment::Tenant.switch(tour_set.subdir) do
+      [['On a map', true], ['Not on a map', false]].each do |title, is_geo|
+        tour = create(:tour, title:, published: true, is_geo:)
+        create(:tour_stop, tour:, stop: create(:stop, lat: 33.7, lng: -84.3))
+      end
+      create(:tour, title: 'Draft', published: false)
+    end
+
+    expect(tour_set.published_tours.pluck(:title)).to(contain_exactly('On a map', 'Not on a map'))
+    expect(tour_set.published_tours.first.keys).to(contain_exactly(:title, :slug, :location))
+    expect(tour_set.mapable_tours.pluck(:title)).to(eq(['On a map']))
+    expect(tour_set.mapable_tours.first.keys).to(contain_exactly(:title, :slug, :center))
+    expect(tour_set.should_index?).to(be(true))
+  end
+
+  describe 'its index entry' do
+    include ActiveJob::TestHelper
+
+    it 'is refreshed when one of its tours is published' do
+      tour_set = create(:tour_set)
+      Apartment::Tenant.switch(tour_set.subdir) do
+        tour = create(:tour, published: false)
+        clear_enqueued_jobs
+        tour.update!(published: true)
+      end
+      expect(ReindexJob).to(have_been_enqueued.with(tenant: tour_set.subdir, class_name: 'TourSet', id: tour_set.id))
+    end
+
+    it "isn't refreshed for edits that don't change the list" do
+      tour_set = create(:tour_set)
+      Apartment::Tenant.switch(tour_set.subdir) do
+        tour = create(:tour, published: true)
+        clear_enqueued_jobs
+        tour.update!(description: 'New words')
+      end
+      expect(ReindexJob).not_to(have_been_enqueued.with(hash_including(class_name: 'TourSet')))
+    end
+  end
+
   it 'attaches logo' do
     tour_set = create(:tour_set)
     expect(tour_set.logo.attached?).to(be(false))

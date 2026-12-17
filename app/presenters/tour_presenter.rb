@@ -31,7 +31,9 @@ class TourPresenter
     og_data[:stops] = og_data[:stops].map { |stop| stop.except(:description_html) }
     @data = @data.as_json.merge(og_data.deep_stringify_keys)
     fill_tour_content(preview[:tour] || {})
-    refresh_card(preview)
+    card = @data['open_geographies_card']
+    @data.merge!(OpenGeographies::TourCard.times(card, @data)) if card.present?
+    refresh_card(card, preview)
   rescue OpenGeographies::Source::Error => e
     Rails.logger.error("Open Geographies #{@record["open_geographies_endpoint"]} failed: #{e.message}")
   end
@@ -60,8 +62,8 @@ class TourPresenter
   # Updates the tour list's copy when Open Geographies has changed since it was
   # saved. At most once every few minutes per tour, and never at the cost of
   # the page.
-  def refresh_card(preview)
-    return if OpenGeographies::TourCard.from(preview) == @data['open_geographies_card']
+  def refresh_card(card, preview)
+    return if OpenGeographies::TourCard.current?(card, preview)
 
     tenant = Apartment::Tenant.current
     id = @record['id']

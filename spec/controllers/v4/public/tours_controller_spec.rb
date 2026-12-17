@@ -69,6 +69,17 @@ RSpec.describe(V4::Public::ToursController, type: :controller) do
         expect(a_request(:get, 'http://og.ecds.io')).not_to(have_been_made)
       end
 
+      it 'shows the saved times' do
+        card.merge!(read_seconds: 780, travel: { mode: 'driving', seconds: 4500 })
+        shown = listed(mode: Mode.find_by(title: 'DRIVING'))
+        expect(shown).to(include(read_duration: '13 minutes reading', travel_duration: 'About 1 hour driving'))
+      end
+
+      it "doesn't show a travel time worked out for another travel mode" do
+        card.merge!(travel: { mode: 'driving', seconds: 4500 })
+        expect(listed(mode: Mode.find_by(title: 'WALKING'))[:travel_duration]).to(eq(' walking'))
+      end
+
       it "keeps the tour's own picture" do
         medium = create(:medium)
         shown = listed(medium:)

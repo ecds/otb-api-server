@@ -4,7 +4,6 @@ require 'uri'
 
 # Model class for a tour.
 class Tour < ContentBase
-  include ActionView::Helpers::DateHelper
   include HtmlSanitizer
   include Searchable
 
@@ -141,6 +140,17 @@ class Tour < ContentBase
       url = splash&.dig('url')
       url.blank? || url == DEFAULT_SPLASH[:url]
     end
+
+    # About 200 words a minute, in seconds: 200 / 60 = 3.3 words.
+    def read_seconds(text)
+      (text.to_s.split.size / 3.3).to_i
+    end
+
+    # "About 4 hours driving", or only the label when there's no time.
+    def duration_label(seconds, label)
+      words = ActionController::Base.helpers.distance_of_time_in_words(seconds).capitalize if seconds.to_i.positive?
+      [words, label].join(' ')
+    end
   end
 
   def splash
@@ -257,8 +267,7 @@ class Tour < ContentBase
 
     self.travel_duration = legs.sum { |_, _, leg| leg.seconds.to_i }
 
-    # 3.3 is ~ 200 words per-minute, but we need it in seconds, so 200 / 60 = 3.3
-    self.read_duration = stops.map { |stop| (stop.sanitized_description.split.size / 3.3).to_i }.sum
+    self.read_duration = stops.sum { |stop| self.class.read_seconds(stop.sanitized_description) }
 
     self.duration = travel_duration + read_duration if travel_duration
     self.duration_problems = duration_problems_for(legs, mode_name)
@@ -329,7 +338,7 @@ class Tour < ContentBase
       open_geographies_endpoint:,
       published:,
       published_on:,
-      read_duration: [duration_in_words(read_duration), 'reading'].join(' '),
+      read_duration: self.class.duration_label(read_duration, 'reading'),
       restrict_bounds:,
       restrict_bounds_to_overlay:,
       sanitized_description:,
@@ -349,7 +358,7 @@ class Tour < ContentBase
       tenant:,
       tenant_title:,
       title:,
-      travel_duration: [duration_in_words(travel_duration), mode.title.downcase].join(' '),
+      travel_duration: self.class.duration_label(travel_duration, mode.title.downcase),
       theme: { id: theme.id, title: theme.title },
       type: 'tour',
       voice_overs: voice_overs.map(&:search_data),
@@ -429,12 +438,6 @@ class Tour < ContentBase
   # the `stops` through-association, which would query again.
   def ordered_stops
     tour_stops.sort_by(&:position).map(&:stop)
-  end
-
-  def duration_in_words(dur)
-    return if dur.nil? || dur.zero?
-
-    distance_of_time_in_words(dur).capitalize
   end
 
   def update_icon_colors

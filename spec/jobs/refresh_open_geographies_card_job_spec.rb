@@ -31,6 +31,74 @@ RSpec.describe(RefreshOpenGeographiesCardJob) do
     expect(ReindexService).to(have_received(:call).with(tour))
   end
 
+  describe 'times' do
+    let(:tour) { create(:tour, published: true, mode: Mode.find_by(title: 'DRIVING'), open_geographies_endpoint: url) }
+
+    def google_answers(seconds)
+      body = { status: 'OK', rows: [{ elements: [{ status: 'OK', duration: { value: seconds } }] }] }
+      stub_request(:get, /maps\.googleapis\.com/)
+        .to_return(status: 200, body: body.to_json, headers: { 'Content-Type' => 'application/json' })
+    end
+
+    def refresh
+      WebMock.reset_executed_requests!
+      described_class.perform_now(tenant:, id: tour.id)
+      tour.reload.open_geographies_card
+    end
+
+    def moved_stops
+      stops = JSON.parse(file_fixture('open_geographies.json').read)['stops']
+      stops.first['geo']['point']['lat'] += 0.01
+      stops
+    end
+
+    it 'saves how long the stops take to read and to travel between' do
+      og_responds
+      google_answers(600)
+      card = refresh
+      expect(card['read_seconds']).to(be_positive)
+      expect(card['travel']).to(eq('mode' => 'driving', 'seconds' => 1800))
+    end
+
+    it 'asks Google again only when the stops or the travel mode change' do
+      og_responds
+      google_answers(600)
+      refresh
+      refresh
+      expect(a_request(:get, /maps\.googleapis\.com/)).not_to(have_been_made)
+
+      og_responds(stops: moved_stops)
+      refresh
+      expect(a_request(:get, /maps\.googleapis\.com/)).to(have_been_made.times(3))
+
+      tour.update!(mode: Mode.find_by(title: 'BICYCLING'))
+      expect(refresh['travel']['mode']).to(eq('bicycling'))
+    end
+
+    it "doesn't ask Google about an unpublished tour" do
+      og_responds
+      tour.update!(published: false)
+      expect(refresh['travel']).to(be_nil)
+      expect(a_request(:get, /maps\.googleapis\.com/)).not_to(have_been_made)
+    end
+
+    it "saves the rest and tries again later, up to a limit, when Google doesn't answer" do
+      og_responds
+      stub_request(:get, /maps\.googleapis\.com/).to_timeout
+      tour
+      clear_enqueued_jobs
+      expect(refresh).to(include('stop_count' => 4, 'travel' => nil))
+      retries = -> { enqueued_jobs.count { |job| job[:job] == described_class } }
+      expect(retries.call).to(eq(1))
+
+      last_try = described_class.new(tenant:, id: tour.id)
+      last_try.executions = described_class::TRAVEL_TIME_ATTEMPTS - 1
+      clear_enqueued_jobs
+      last_try.perform_now
+      expect(retries.call).to(eq(0))
+    end
+  end
+
   describe "the site's entry in the list of sites" do
     let(:tour_set) { create(:tour_set) }
     let(:tenant) { tour_set.subdir }

@@ -14,7 +14,38 @@ module OpenGeographies
       }
     end
 
+    # The tour's own description and media, and a picture to represent it.
+    # A key is nil or empty when Open Geographies has nothing for it.
+    def tour
+      {
+        description: (@og_data[:description].presence if @og_data[:description].is_a?(String)),
+        media: tour_media,
+        splash:,
+      }
+    end
+
     private
+
+    # A relationship that allows only one record is a single object, not a list.
+    def tour_media
+      @tour_media ||= media(Array.wrap(@og_data[:media]))
+    end
+
+    # The first of these with a picture: the tour's thumbnail, its featured
+    # medium, its media in order, then its stops' media in order.
+    def splash
+      chosen = [@og_data[:preview_media], @og_data[:featured_media]].compact
+      medium = media(chosen).find { |candidate| picture(candidate) } ||
+        tour_media.find { |candidate| picture(candidate) } ||
+        stops.lazy.flat_map { |stop| stop[:media] }.find { |candidate| picture(candidate) }
+      return unless medium
+
+      { title: medium[:title], caption: medium[:alt_text], url: picture(medium) }
+    end
+
+    def picture(medium)
+      medium[:files][:desktop].presence || medium[:files][:tablet].presence
+    end
 
     # Stops in their Open Geographies order. Stops without an order keep their
     # listed position, after those that have one.
@@ -41,7 +72,7 @@ module OpenGeographies
     end
 
     def stops
-      @og_data[:stops].each_with_index.map do |og_stop, index|
+      @stops ||= @og_data[:stops].each_with_index.map do |og_stop, index|
         position = index + 1
         count = @og_data[:stops].count
         next_stop = neighbor(@og_data[:stops][position]) unless position == count

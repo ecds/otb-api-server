@@ -133,6 +133,48 @@ RSpec.describe(V4::Public::ToursController, type: :controller) do
       expect(v4_json[:tour][:stops].pluck(:position)).to(eq([1, 2, 3, 4]))
     end
 
+    describe 'tour content from Open Geographies' do
+      let(:og_image) { { uuid: 'og-1', name: 'Map of the tour', content_url: 'https://og.example.org/1.jpg', thumbnail: 'https://og.example.org/1-t.jpg' } }
+
+      def show_tour(attributes: {}, document: {}, **options)
+        fixture = JSON.parse(file_fixture('open_geographies.json').read)
+        body = fixture.merge({ description: '<p>From Open Geographies.</p>', media: [og_image] }.merge(document).deep_stringify_keys)
+        url = "https://og.example.org/tours/#{SecureRandom.hex(4)}"
+        stub_request(:get, url).to_return(status: 200, body: body.to_json)
+        tour = create(:tour, published: true, open_geographies: true, open_geographies_endpoint: url, stops: [], **attributes)
+        tour.tour_media.create!(medium: options[:medium], position: 1) if options[:medium]
+        clean_reindex
+        get(:show, params: { tenant: tour_set.subdir, slug: tour.slugs.first.slug })
+        v4_json[:tour]
+      end
+
+      it 'fills in a blank description, media and splash' do
+        shown = show_tour(attributes: { description: '<p><br></p>', meta_description: nil })
+        expect(shown[:description]).to(eq('<p>From Open Geographies.</p>'))
+        expect(shown[:sanitized_description]).to(eq('From Open Geographies.'))
+        expect(shown[:meta_description]).to(eq('From Open Geographies.'))
+        expect(shown[:media].pluck(:title)).to(eq(['Map of the tour']))
+        expect(shown[:splash]).to(eq(title: 'Map of the tour', caption: nil, url: 'https://og.example.org/1.jpg'))
+      end
+
+      it "keeps the tour's own description, media and splash" do
+        medium = create(:medium)
+        shown = show_tour(attributes: { description: '<p>From OpenTour.</p>', meta_description: 'Short.', medium: }, medium:)
+        expect(shown[:description]).to(eq('<p>From OpenTour.</p>'))
+        expect(shown[:sanitized_description]).to(eq('From OpenTour.'))
+        expect(shown[:meta_description]).to(eq('Short.'))
+        expect(shown[:media].pluck(:id)).to(eq([medium.id]))
+        expect(shown[:splash][:title]).to(eq(medium.title))
+      end
+
+      it 'leaves the tour as it is when Open Geographies has only stops' do
+        shown = show_tour(attributes: { description: nil }, document: { description: nil, media: nil })
+        expect(shown[:description]).to(be_nil)
+        expect(shown[:media]).to(be_empty)
+        expect(shown[:stop_count]).to(eq(4))
+      end
+    end
+
     it 'leaves admin-only Open Geographies details out of the public tour' do
       tour = create(:tour, published: true, open_geographies: true, open_geographies_endpoint: 'http://og.ecds.io')
       clean_reindex

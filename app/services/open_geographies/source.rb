@@ -49,10 +49,10 @@ module OpenGeographies
       @url = url.to_s.strip
     end
 
-    # Returns { context:, version:, stops:, bounds:, stop_count:, problems:,
-    # fetched_at: }. Cached briefly so repeated previews don't refetch;
-    # refresh: true fetches again. Raises Error when the document can't be
-    # used at all.
+    # Returns { context:, version:, tour:, stops:, bounds:, stop_count:,
+    # problems:, fetched_at: }. Cached briefly so repeated previews don't
+    # refetch; refresh: true fetches again. Raises Error when the document
+    # can't be used at all.
     def call(refresh: false)
       raise(Error, 'No Open Geographies URL is set for this tour.') if url.blank?
 
@@ -76,11 +76,14 @@ module OpenGeographies
       raise(Error, "Open Geographies #{version} isn't supported yet.") unless DESERIALIZERS.key?(version)
 
       context = og_stops.lazy.map { |stop| stop[:'@context'] }.find { |c| c.to_s.match?(CONTEXT) }
-      problems = problems_for(og_stops)
+      problems = problems_for(og_stops, Array.wrap(document[:media]))
       placeable = og_stops.select { |stop| version_of(stop) && point(stop) }
-      result = placeable.any? ? DESERIALIZERS[version].new(document.merge(stops: placeable)).call : { stops: [], bounds: nil, stop_count: 0 }
+      deserializer = DESERIALIZERS[version].new(document.merge(stops: placeable))
+      result = placeable.any? ? deserializer.call : { stops: [], bounds: nil, stop_count: 0 }
+      tour = deserializer.tour
 
       result[:stops] = result[:stops].map { |stop| stop.merge(description_html: safe_html(stop[:description])) }
+      result[:tour] = tour.merge(description_html: safe_html(tour[:description]))
       result.merge(context:, version:, problems:, fetched_at: Time.current.iso8601)
     end
 
@@ -124,7 +127,7 @@ module OpenGeographies
 
     # Things a curator should check. Stops without a location can't go on
     # the map, so they're left out of the preview and listed here.
-    def problems_for(og_stops)
+    def problems_for(og_stops, tour_media)
       problems = []
       problems << 'The tour has no stops.' if og_stops.empty?
 
@@ -138,7 +141,9 @@ module OpenGeographies
         problems << "#{label} lists #{repeated == 1 ? "a medium" : "#{repeated} media"} more than once." if repeated.positive?
       end
 
-      missing_alt = og_stops.sum { |stop| Array(stop[:media]).count { |medium| medium[:alt_text].blank? } }
+      missing_alt = [tour_media, *og_stops.map { |stop| Array(stop[:media]) }].sum do |media|
+        media.count { |medium| medium[:alt_text].blank? }
+      end
       if missing_alt.positive?
         problems << "#{missing_alt} #{missing_alt == 1 ? "image has" : "images have"} no alt text, " \
           "so #{missing_alt == 1 ? "it's" : "they're"} shown as decorative. Add alt text in Open Geographies."

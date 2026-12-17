@@ -115,4 +115,48 @@ RSpec.describe(OpenGeographies::DeserializerV1) do
     expect(media[0]).to(include(alt_text: 'Academy Baptist from the road', decorative: false, missing_alt_text: false))
     expect(media[1]).to(include(alt_text: nil, decorative: true, missing_alt_text: true))
   end
+
+  describe '#tour' do
+    def image(name, **extra)
+      {
+        uuid: name.parameterize,
+        name:,
+        thumbnail: "https://example.org/#{name.parameterize}-t.jpg",
+        content_url: "https://example.org/#{name.parameterize}.jpg",
+      }.merge(extra)
+    end
+
+    def tour(**document)
+      stops = document.delete(:stops) || [og_stop('Academy').merge(media: [image('Stop')])]
+      described_class.new({ stops: }.merge(document)).tour
+    end
+
+    it "has the tour's own description and media" do
+      result = tour(description: '<p>About</p>', media: [image('One', alt_text: 'A church'), image('Two')])
+      expect(result[:description]).to(eq('<p>About</p>'))
+      expect(result[:media].pluck(:title)).to(eq(['One', 'Two']))
+      expect(result[:media].first).to(include(alt_text: 'A church', missing_alt_text: false))
+    end
+
+    it 'takes the splash from the thumbnail, then featured media, then media, then stops' do
+      chosen = { preview_media: image('Thumbnail'), featured_media: image('Featured'), media: [image('First')] }
+      expect(tour(**chosen)[:splash]).to(eq(title: 'Thumbnail', caption: nil, url: 'https://example.org/thumbnail.jpg'))
+      expect(tour(**chosen.except(:preview_media))[:splash][:title]).to(eq('Featured'))
+      expect(tour(**chosen.slice(:media))[:splash][:title]).to(eq('First'))
+      expect(tour[:splash][:title]).to(eq('Stop'))
+    end
+
+    it 'skips media without a picture for the splash' do
+      audio = { uuid: 'a', name: 'Hymn', media_type: 'audio', content_url: 'https://example.org/hymn.mp3' }
+      expect(tour(media: [audio, image('First')])[:splash][:title]).to(eq('First'))
+    end
+
+    it 'reads a single media object like a list of one' do
+      expect(tour(media: image('Only'))[:media].pluck(:title)).to(eq(['Only']))
+    end
+
+    it 'is empty when Open Geographies has only stops without media' do
+      expect(tour(stops: [og_stop('Academy')])).to(eq(description: nil, media: [], splash: nil))
+    end
+  end
 end

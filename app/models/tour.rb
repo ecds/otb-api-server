@@ -127,6 +127,13 @@ class Tour < ContentBase
 
   delegate :title, to: :theme, prefix: true
 
+  # Used when neither the tour nor its first stop has a picture.
+  DEFAULT_SPLASH = {
+    title: 'OpenTourBuilder',
+    caption: 'OpenTourBuilderLogo',
+    url: 'https://opentour.site/assets/images/otb-bg.png',
+  }.freeze
+
   def splash
     splash_medium = if medium.present?
       medium
@@ -144,7 +151,7 @@ class Tour < ContentBase
       }
     end
 
-    { title: 'OpenTourBuilder', caption: 'OpenTourBuilderLogo', url: 'https://opentour.site/assets/images/otb-bg.png' }
+    DEFAULT_SPLASH
   end
 
   def stop_count

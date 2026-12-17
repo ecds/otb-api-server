@@ -220,17 +220,12 @@ RSpec.configure do |config|
 
     stub_request(:get, %r{http://127\.0\.0\.1:.*/json/version}).to_return(body: '{}', status: 200)
 
-    stub_request(:get, %r{http.*://maps\.googleapis\.com/maps/api/.*bicycling.*})
-      .to_return(body: File.read(Rails.root + 'spec/factories/distance_matrix.json'), status: 200, headers: { 'Content-Type': 'application/json' })
-
-    stub_request(:get, %r{http.*://maps\.googleapis\.com/maps/api/.*transit.*})
-      .to_return(body: File.read(Rails.root + 'spec/factories/distance_matrix2.json'), status: 200, headers: { 'Content-Type': 'application/json' })
-
-    stub_request(:get, %r{http.*://maps\.googleapis\.com/maps/api/.*walking.*})
-      .to_return(body: File.read(Rails.root + 'spec/factories/distance_matrix_zero.json'), status: 200, headers: { 'Content-Type': 'application/json' })
-
-    stub_request(:get, %r{http.*://maps\.googleapis\.com/maps/api/.*driving.*})
-      .to_return(body: '{"status": "INVALID_REQUEST"}', status: 200, headers: { 'Content-Type': 'application/json' })
+    # Google Routes, one answer for each travel mode
+    GoogleDirections::DailyLimit.reset
+    google_routes_responds('BICYCLE', { status: {}, condition: 'ROUTE_EXISTS', duration: '3736s' })
+    google_routes_responds('TRANSIT', { status: {}, condition: 'ROUTE_EXISTS', duration: '2736s' })
+    google_routes_responds('WALK', { status: {}, condition: 'ROUTE_NOT_FOUND' })
+    google_routes_responds('DRIVE', { error: { code: 400, status: 'INVALID_ARGUMENT' } })
 
     stub_request(:get, 'http://og.ecds.io')
       .to_return(

@@ -80,6 +80,11 @@ RSpec.describe(V4::Public::ToursController, type: :controller) do
         expect(listed(mode: Mode.find_by(title: 'WALKING'))[:travel_duration]).to(eq(' walking'))
       end
 
+      it 'shows no travel time when Google found no route' do
+        card.merge!(travel: { mode: 'driving', seconds: nil })
+        expect(listed(mode: Mode.find_by(title: 'DRIVING'))[:travel_duration]).to(eq(' driving'))
+      end
+
       it "keeps the tour's own picture" do
         medium = create(:medium)
         shown = listed(medium:)
@@ -221,6 +226,20 @@ RSpec.describe(V4::Public::ToursController, type: :controller) do
         clean_reindex
         get :show, params: { tenant: tour_set.subdir, slug: tour.slugs.first.slug }
         expect(RefreshOpenGeographiesCardJob).to(have_received(:perform_later).twice)
+      end
+
+      it 'refreshes the saved card at most once every few minutes' do
+        extend(ActiveSupport::Testing::TimeHelpers)
+        store = ActiveSupport::Cache::FileStore.new(Dir.mktmpdir)
+        allow(Rails).to(receive(:cache).and_return(store))
+        show_tour
+        tour = Tour.last
+        view = -> { get(:show, params: { tenant: tour_set.subdir, slug: tour.slugs.first.slug }) }
+        allow(RefreshOpenGeographiesCardJob).to(receive(:perform_later))
+        view.call
+        expect(RefreshOpenGeographiesCardJob).not_to(have_received(:perform_later))
+        travel_to(6.minutes.from_now) { 2.times { view.call } }
+        expect(RefreshOpenGeographiesCardJob).to(have_received(:perform_later).once)
       end
 
       it 'still serves the tour when the refresh cannot be queued' do

@@ -77,7 +77,7 @@ RSpec.describe(Tour, type: :model) do
     tour.update(published: true)
     expect(tour.travel_duration).to(be_zero)
     expect(tour.duration_problems).to(eq([
-      'Google Maps turned down the request (INVALID_REQUEST), so some of the travel time is missing. ' \
+      'Google Maps turned down the request (INVALID_ARGUMENT), so some of the travel time is missing. ' \
         'Contact ECDS.',
     ]))
   end
@@ -94,7 +94,7 @@ RSpec.describe(Tour, type: :model) do
   end
 
   it 'still publishes when Google can\'t be reached, and says so' do
-    stub_request(:get, %r{maps\.googleapis\.com/maps/api/.*bicycling.*}).to_timeout
+    google_routes_stub('BICYCLE').to_timeout
     tour = create(:tour, mode: Mode.find_by(title: 'BICYCLING'), stops: create_list(:stop, 3), published: false)
     expect(tour.update(published: true)).to(be(true))
     expect(tour.reload.published).to(be(true))
@@ -103,8 +103,27 @@ RSpec.describe(Tour, type: :model) do
     ]))
   end
 
+  it "stops asking for the rest of the tour when Google doesn't answer" do
+    google_routes_stub('BICYCLE').to_timeout
+    tour = create(:tour, mode: Mode.find_by(title: 'BICYCLING'), stops: create_list(:stop, 5), published: false)
+    tour.update(published: true)
+    expect(a_request(:post, GoogleRoutes::URL)).to(have_been_made.once)
+  end
+
+  it "says so when the day's requests are used up, and tries again on a later save" do
+    allow(GoogleDirections::DailyLimit).to(receive(:take).and_return(true, false))
+    tour = create(:tour, mode: Mode.find_by(title: 'BICYCLING'), stops: create_list(:stop, 4), published: false)
+    tour.update(published: true)
+    expect(tour.travel_duration).to(eq(3736))
+    expect(tour.duration_problems).to(eq([Tour::OVER_LIMIT_PROBLEM]))
+
+    allow(GoogleDirections::DailyLimit).to(receive(:take).and_return(true))
+    tour.update(title: 'Tomorrow')
+    expect(tour.duration_problems).to(be_empty)
+  end
+
   it 'tries again on the next save while there are problems, and clears them once it works' do
-    stub = stub_request(:get, %r{maps\.googleapis\.com/maps/api/.*bicycling.*}).to_timeout
+    stub = google_routes_stub('BICYCLE').to_timeout
     tour = create(:tour, mode: Mode.find_by(title: 'BICYCLING'), stops: create_list(:stop, 3), published: false)
     tour.update(published: true)
     expect(tour.duration_problems).not_to(be_empty)
@@ -122,7 +141,7 @@ RSpec.describe(Tour, type: :model) do
 
     WebMock.reset_executed_requests!
     tour.update(title: 'Renamed')
-    expect(a_request(:get, /maps\.googleapis\.com/)).not_to(have_been_made)
+    expect(a_request(:post, GoogleRoutes::URL)).not_to(have_been_made)
   end
 
   it 'clears the problems when the tour is unpublished' do

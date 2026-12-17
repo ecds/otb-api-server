@@ -35,9 +35,7 @@ RSpec.describe(RefreshOpenGeographiesCardJob) do
     let(:tour) { create(:tour, published: true, mode: Mode.find_by(title: 'DRIVING'), open_geographies_endpoint: url) }
 
     def google_answers(seconds)
-      body = { status: 'OK', rows: [{ elements: [{ status: 'OK', duration: { value: seconds } }] }] }
-      stub_request(:get, /maps\.googleapis\.com/)
-        .to_return(status: 200, body: body.to_json, headers: { 'Content-Type' => 'application/json' })
+      google_routes_responds(nil, { condition: 'ROUTE_EXISTS', duration: "#{seconds}s" })
     end
 
     def refresh
@@ -65,26 +63,34 @@ RSpec.describe(RefreshOpenGeographiesCardJob) do
       google_answers(600)
       refresh
       refresh
-      expect(a_request(:get, /maps\.googleapis\.com/)).not_to(have_been_made)
+      expect(a_request(:post, GoogleRoutes::URL)).not_to(have_been_made)
 
       og_responds(stops: moved_stops)
       refresh
-      expect(a_request(:get, /maps\.googleapis\.com/)).to(have_been_made.times(3))
+      expect(a_request(:post, GoogleRoutes::URL)).to(have_been_made.times(3))
 
       tour.update!(mode: Mode.find_by(title: 'BICYCLING'))
       expect(refresh['travel']['mode']).to(eq('bicycling'))
+    end
+
+    it "doesn't ask again about a tour Google found no route for" do
+      og_responds
+      google_routes_responds(nil, { condition: 'ROUTE_NOT_FOUND' })
+      expect(refresh['travel']).to(eq('mode' => 'driving', 'seconds' => nil))
+      refresh
+      expect(a_request(:post, GoogleRoutes::URL)).not_to(have_been_made)
     end
 
     it "doesn't ask Google about an unpublished tour" do
       og_responds
       tour.update!(published: false)
       expect(refresh['travel']).to(be_nil)
-      expect(a_request(:get, /maps\.googleapis\.com/)).not_to(have_been_made)
+      expect(a_request(:post, GoogleRoutes::URL)).not_to(have_been_made)
     end
 
     it "saves the rest and tries again later, up to a limit, when Google doesn't answer" do
       og_responds
-      stub_request(:get, /maps\.googleapis\.com/).to_timeout
+      google_routes_stub.to_timeout
       tour
       clear_enqueued_jobs
       expect(refresh).to(include('stop_count' => 4, 'travel' => nil))

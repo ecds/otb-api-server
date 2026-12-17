@@ -233,16 +233,20 @@ class Tour < ContentBase
     }
   end
 
-  # Shown when Google couldn't be reached. Only this problem is retried on the
-  # next save: the others won't change until the stops or mode do, which
-  # already triggers a new calculation.
+  # Shown when Google couldn't be reached, or wasn't asked because the day's
+  # requests were used up. Only these are retried on the next save: the others
+  # won't change until the stops or mode do, which already triggers a new
+  # calculation.
   UNREACHABLE_PROBLEM = "Google Maps couldn't be reached, so some of the travel time is missing. " \
     'Save the tour again to retry.'
+  OVER_LIMIT_PROBLEM = "OpenTour has used up today's Google Maps requests, so some of the travel time is missing. " \
+    'Save the tour again tomorrow.'
 
   # Works out how long the tour takes, leg by leg, when it's published or its
   # stops or travel mode change, and again on the next save if Google
   # couldn't be reached. Legs Google can't time are left out and listed in
-  # duration_problems for the admin; the tour still saves.
+  # duration_problems for the admin; the tour still saves. Once Google doesn't
+  # answer, it isn't asked about the rest.
   def calculate_duration
     unless published
       self.duration_problems = []
@@ -255,14 +259,17 @@ class Tour < ContentBase
 
     return if mode.title.nil?
 
-    retrying = duration_problems.include?(UNREACHABLE_PROBLEM)
+    retrying = duration_problems.intersect?([UNREACHABLE_PROBLEM, OVER_LIMIT_PROBLEM])
     unless will_save_change_to_published? || will_save_change_to_saved_stop_order? || will_save_change_to_mode_id? || retrying
       return
     end
 
     mode_name = mode.title.downcase
+    unanswered = nil
     legs = tour_stops.order(:position).map(&:stop).each_cons(2).map do |from, to|
-      [from, to, leg_between(from, to, mode_name)]
+      leg = unanswered || leg_between(from, to, mode_name)
+      unanswered = leg if [:unreachable, :over_limit].include?(leg.problem)
+      [from, to, leg]
     end
 
     self.travel_duration = legs.sum { |_, _, leg| leg.seconds.to_i }
@@ -278,7 +285,7 @@ class Tour < ContentBase
       return GoogleDirections::Leg.new(problem: :no_location)
     end
 
-    GoogleDirections.new([from.lat, from.lng], [[to.lat, to.lng]], 1, mode_name).leg
+    GoogleDirections.new([from.lat, from.lng], [to.lat, to.lng], mode_name).leg
   end
 
   # One line per leg Google couldn't time, except that Google refusing or not
@@ -300,9 +307,8 @@ class Tour < ContentBase
       problems << "Google Maps turned down the request (#{refused.status}), so some of the travel time is missing. " \
         'Contact ECDS.'
     end
-    if legs.any? { |_, _, leg| leg.problem == :unreachable }
-      problems << UNREACHABLE_PROBLEM
-    end
+    problems << UNREACHABLE_PROBLEM if legs.any? { |_, _, leg| leg.problem == :unreachable }
+    problems << OVER_LIMIT_PROBLEM if legs.any? { |_, _, leg| leg.problem == :over_limit }
 
     problems
   end

@@ -7,7 +7,7 @@ module OpenGeographies
   class TravelTime
     attr_reader :seconds
 
-    # points are [lat, lng] pairs; mode is Google's name for it, like "driving".
+    # points are [lat, lng] pairs; mode is the travel mode's name, like "driving".
     def initialize(points, mode)
       @points = points
       @mode = mode
@@ -18,7 +18,7 @@ module OpenGeographies
 
       total = 0
       @points.each_cons(2) do |from, to|
-        @leg = GoogleDirections.new(from, [to], 1, @mode).leg
+        @leg = GoogleDirections.new(from, to, @mode).leg
         if @leg.problem
           Rails.logger.warn("No #{@mode} time from #{from.join(",")} to #{to.join(",")}: #{@leg.problem} #{@leg.status}")
           return self
@@ -27,6 +27,11 @@ module OpenGeographies
       end
       @seconds = total
       self
+    end
+
+    # Google found no way between two stops, which won't change until they do.
+    def no_route?
+      @leg&.problem == :no_route
     end
 
     # Google didn't answer, so asking again later may work.

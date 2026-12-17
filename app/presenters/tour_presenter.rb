@@ -67,8 +67,12 @@ class TourPresenter
 
     tenant = Apartment::Tenant.current
     id = @record['id']
-    return unless Rails.cache.write("open_geographies_card/#{tenant}/#{id}", true, unless_exist: true, expires_in: OpenGeographies::Source::CACHE_FOR)
+    recently = "open_geographies_card/#{tenant}/#{id}"
+    # Read first: an expired entry would otherwise still block unless_exist in
+    # the file store.
+    return if Rails.cache.read(recently)
 
+    Rails.cache.write(recently, true, expires_in: OpenGeographies::Source::CACHE_FOR)
     RefreshOpenGeographiesCardJob.perform_later(tenant:, id:)
   rescue StandardError => e
     Rails.logger.error("Could not queue the Open Geographies card for tour #{@record["id"]}: #{e.message}")

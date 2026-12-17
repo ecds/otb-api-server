@@ -33,7 +33,8 @@ class RefreshOpenGeographiesCardJob < ApplicationJob
   private
 
   # Google is asked only for a published tour, and only when its stops or
-  # travel mode have changed since the last time it had an answer.
+  # travel mode have changed since the last time it had an answer. Finding no
+  # route is an answer too, saved without any seconds.
   def travel(tour, card)
     mode = tour.mode&.title&.downcase
     return if mode.blank?
@@ -43,6 +44,6 @@ class RefreshOpenGeographiesCardJob < ApplicationJob
     return unless tour.published?
 
     @travel_time = OpenGeographies::TravelTime.new(card['points'], mode).call
-    { 'mode' => mode, 'seconds' => @travel_time.seconds } if @travel_time.seconds
+    { 'mode' => mode, 'seconds' => @travel_time.seconds } if @travel_time.seconds || @travel_time.no_route?
   end
 end

@@ -44,7 +44,7 @@ module OpenGeographies
         travel = card['travel']
         {
           'read_duration' => (Tour.duration_label(card['read_seconds'], 'reading') if card['read_seconds']),
-          'travel_duration' => (Tour.duration_label(travel['seconds'], mode) if travel && travel['mode'] == mode),
+          'travel_duration' => (Tour.duration_label(travel['seconds'], mode) if travel&.dig('seconds') && travel['mode'] == mode),
         }.compact
       end
     end

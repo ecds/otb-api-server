@@ -45,6 +45,38 @@ RSpec.describe(V4::Public::ToursController, type: :controller) do
       expect(v4_json[:tours].count).to(eq(Tour.count))
     end
 
+    describe 'a tour with stops from Open Geographies' do
+      let(:card) do
+        {
+          splash: { title: 'Cover', caption: nil, url: 'https://og.example.org/a.jpg' },
+          stop_count: 4,
+          bounds: { centerLat: 33.2, centerLng: -83.3, north: 33.8, south: 32.6, east: -82.8, west: -83.8 },
+        }
+      end
+
+      def listed(**attributes)
+        tour = create(:tour, published: true, open_geographies_endpoint: 'http://og.ecds.io', **attributes)
+        tour.update!(open_geographies_card: card)
+        clean_reindex
+        get(:index, params: { tenant: tour_set.subdir })
+        v4_json[:tours].find { |t| t[:id] == tour.id }
+      end
+
+      it 'shows the saved picture, stop count and bounds without fetching' do
+        shown = listed
+        expect(shown).to(include(card))
+        expect(shown).not_to(have_key(:open_geographies_card))
+        expect(a_request(:get, 'http://og.ecds.io')).not_to(have_been_made)
+      end
+
+      it "keeps the tour's own picture" do
+        medium = create(:medium)
+        shown = listed(medium:)
+        expect(shown[:splash][:title]).to(eq(medium.title))
+        expect(shown[:stop_count]).to(eq(4))
+      end
+    end
+
     it 'returns only published tours plus authored tours for a non-admin user' do
       published_tour = create(:tour, published: true)
       authored_unpublished = create_list(:tour, 3, published: false)
@@ -165,6 +197,27 @@ RSpec.describe(V4::Public::ToursController, type: :controller) do
         expect(shown[:meta_description]).to(eq('Short.'))
         expect(shown[:media].pluck(:id)).to(eq([medium.id]))
         expect(shown[:splash][:title]).to(eq(medium.title))
+      end
+
+      it 'refreshes the saved card only when Open Geographies has changed' do
+        allow(RefreshOpenGeographiesCardJob).to(receive(:perform_later))
+        shown = show_tour
+        expect(shown).not_to(have_key(:open_geographies_card))
+        tour = Tour.last
+        expect(RefreshOpenGeographiesCardJob).to(have_received(:perform_later).with(tenant: tour_set.subdir, id: tour.id).twice)
+
+        RefreshOpenGeographiesCardJob.perform_now(tenant: tour_set.subdir, id: tour.id)
+        clean_reindex
+        get :show, params: { tenant: tour_set.subdir, slug: tour.slugs.first.slug }
+        expect(RefreshOpenGeographiesCardJob).to(have_received(:perform_later).twice)
+      end
+
+      it 'still serves the tour when the refresh cannot be queued' do
+        show_tour
+        allow(RefreshOpenGeographiesCardJob).to(receive(:perform_later).and_raise(RedisClient::CannotConnectError))
+        get :show, params: { tenant: tour_set.subdir, slug: Tour.last.slugs.first.slug }
+        expect(response.status).to(eq(200))
+        expect(v4_json[:tour][:stop_count]).to(eq(4))
       end
 
       it 'leaves the tour as it is when Open Geographies has only stops' do

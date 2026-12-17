@@ -24,7 +24,7 @@ module V4
 
         render(json: [], status: :not_found) and return if @records.empty?
 
-        render(json: { tour_set: @tour_set, tours: @records }, status: :ok)
+        render(json: { tour_set: @tour_set, tours: @records.map { |record| OpenGeographies::TourCard.apply(record) } }, status: :ok)
       end
 
       def show

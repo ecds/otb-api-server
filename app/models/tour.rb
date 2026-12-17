@@ -67,10 +67,12 @@ class Tour < ContentBase
   before_save :check_url
   before_save :check_for_overlay
   before_save :check_published
+  before_save -> { self.open_geographies_card = nil }, if: :will_save_change_to_open_geographies_endpoint?
   after_save :ensure_slug
   # The site's own index entry lists its published tours, for the public
   # list of sites, so it's refreshed when that list could change.
   after_commit :reindex_tour_set, if: :changes_site_listing?
+  after_commit :refresh_open_geographies_card, on: [:create, :update], if: -> { open_geographies_endpoint.present? }
   after_create :add_modes
 
   scope :published, -> { where(published: true) }
@@ -133,6 +135,14 @@ class Tour < ContentBase
     caption: 'OpenTourBuilderLogo',
     url: 'https://opentour.site/assets/images/otb-bg.png',
   }.freeze
+
+  class << self
+    # Whether a splash, as read from the search index, is only the default.
+    def default_splash?(splash)
+      url = splash&.dig('url')
+      url.blank? || url == DEFAULT_SPLASH[:url]
+    end
+  end
 
   def splash
     splash_medium = if medium.present?
@@ -298,6 +308,7 @@ class Tour < ContentBase
       meta_description: search_meta_description,
       mode: mode.search_data,
       modes: tour_modes.map(&:search_data),
+      open_geographies_card:,
       open_geographies_endpoint:,
       published:,
       published_on:,
@@ -340,6 +351,10 @@ class Tour < ContentBase
     return unless tour_set
 
     ReindexJob.perform_later(tenant: tour_set.subdir, class_name: 'TourSet', id: tour_set.id)
+  end
+
+  def refresh_open_geographies_card
+    RefreshOpenGeographiesCardJob.perform_later(tenant: Apartment::Tenant.current, id:)
   end
 
   def ensure_slug

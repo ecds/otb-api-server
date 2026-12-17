@@ -17,7 +17,7 @@ class TourPresenter
 
     merge_open_geographies if @record['open_geographies_endpoint'].present?
 
-    { tour: @data.as_json, tour_set: @tour_set.as_json }
+    { tour: @data.as_json.except('open_geographies_card'), tour_set: @tour_set.as_json }
   end
 
   private
@@ -31,6 +31,7 @@ class TourPresenter
     og_data[:stops] = og_data[:stops].map { |stop| stop.except(:description_html) }
     @data = @data.as_json.merge(og_data.deep_stringify_keys)
     fill_tour_content(preview[:tour] || {})
+    refresh_card(preview)
   rescue OpenGeographies::Source::Error => e
     Rails.logger.error("Open Geographies #{@record["open_geographies_endpoint"]} failed: #{e.message}")
   end
@@ -40,7 +41,7 @@ class TourPresenter
   def fill_tour_content(og_tour)
     fill_description(og_tour[:description]) if og_tour[:description].present? && blank_html?(@data['description'])
     @data['media'] = og_tour[:media].as_json if og_tour[:media].present? && @data['media'].blank?
-    @data['splash'] = og_tour[:splash].as_json if og_tour[:splash].present? && default_splash?
+    @data['splash'] = og_tour[:splash].as_json if og_tour[:splash].present? && Tour.default_splash?(@data['splash'])
   end
 
   def fill_description(description)
@@ -56,8 +57,18 @@ class TourPresenter
     fragment.text.blank? && fragment.at_css('img, iframe, video, audio').nil?
   end
 
-  def default_splash?
-    url = @data.dig('splash', 'url')
-    url.blank? || url == Tour::DEFAULT_SPLASH[:url]
+  # Updates the tour list's copy when Open Geographies has changed since it was
+  # saved. At most once every few minutes per tour, and never at the cost of
+  # the page.
+  def refresh_card(preview)
+    return if OpenGeographies::TourCard.from(preview) == @data['open_geographies_card']
+
+    tenant = Apartment::Tenant.current
+    id = @record['id']
+    return unless Rails.cache.write("open_geographies_card/#{tenant}/#{id}", true, unless_exist: true, expires_in: OpenGeographies::Source::CACHE_FOR)
+
+    RefreshOpenGeographiesCardJob.perform_later(tenant:, id:)
+  rescue StandardError => e
+    Rails.logger.error("Could not queue the Open Geographies card for tour #{@record["id"]}: #{e.message}")
   end
 end

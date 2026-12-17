@@ -37,6 +37,38 @@ RSpec.describe(TourSet, type: :model) do
     expect(tour_set.should_index?).to(be(true))
   end
 
+  describe 'tours with stops from Open Geographies' do
+    let(:tour_set) { create(:tour_set) }
+    let(:card) { { stop_count: 7, bounds: { centerLat: 33.8, centerLng: -82.7, north: 33.9, south: 33.7, east: -82.6, west: -82.8 } } }
+
+    def og_tour(card, **attributes)
+      Apartment::Tenant.switch(tour_set.subdir) do
+        tour = create(:tour, published: true, open_geographies_endpoint: 'https://og.example.org/tours/wilkes', **attributes)
+        yield tour if block_given?
+        tour.update!(open_geographies_card: card)
+        tour
+      end
+    end
+
+    it 'are listed and put on the map' do
+      og_tour(card, title: 'Wilkes', is_geo: true)
+      expect(tour_set.published_tours).to(contain_exactly(include(title: 'Wilkes', location: { lat: 33.8, lng: -82.7 })))
+      expect(tour_set.mapable_tours.pluck(:title)).to(eq(['Wilkes']))
+      expect(tour_set.should_index?).to(be(true))
+    end
+
+    it 'are placed by their Open Geographies stops over their own' do
+      og_tour(card) { |tour| create(:tour_stop, tour:, stop: create(:stop, lat: 31.6, lng: -81.4)) }
+      expect(tour_set.published_tours.first[:location]).to(eq(lat: 33.8, lng: -82.7))
+    end
+
+    it 'are left out when Open Geographies has no stops or has not been read' do
+      og_tour({ stop_count: 0, bounds: nil }, title: 'Empty')
+      og_tour(nil, title: 'Not read yet')
+      expect(tour_set.published_tours).to(be_empty)
+    end
+  end
+
   describe 'its index entry' do
     include ActiveJob::TestHelper
 

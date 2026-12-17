@@ -38,8 +38,11 @@ class TourSet < ApplicationRecord
   # bounds need every stop.
   def tour_summaries
     @tour_summaries ||= Apartment::Tenant.switch(subdir) do
-      Tour.published.has_stops.includes(:map_overlay, tour_stops: :stop).map do |t|
-        center = { lat: t.bounds[:centerLat], lng: t.bounds[:centerLng] }
+      Tour.published.includes(:map_overlay, tour_stops: :stop).filter_map do |t|
+        bounds = t.listing_bounds
+        next unless bounds
+
+        center = { lat: bounds[:centerLat], lng: bounds[:centerLng] }
         { title: t.title, slug: t.slug, location: center, center:, is_geo: t.is_geo }
       end
     end

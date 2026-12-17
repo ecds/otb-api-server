@@ -77,7 +77,6 @@ class Tour < ContentBase
 
   scope :published, -> { where(published: true) }
   scope :mapable, -> { where(is_geo: true) }
-  scope :has_stops, -> { includes(:stops).where.not(stops: { id: nil }) }
   # Everything search_data touches, so building it doesn't fall into N+1s.
   # Attachments/blobs are needed for the media/icon/voice-over URLs.
   WITH_FILE = { file_attachment: :blob }.freeze
@@ -186,6 +185,24 @@ class Tour < ContentBase
     end
 
     stops_bounds
+  end
+
+  # Where the list of sites puts this tour, or nil when it has no stops to
+  # show. As on the tour's own page, Open Geographies stops replace its own.
+  def listing_bounds
+    if open_geographies_endpoint.present? && open_geographies_card&.dig('stop_count').to_i.positive?
+      return open_geographies_card['bounds'].symbolize_keys
+    end
+
+    bounds if tour_stops.any?(&:stop)
+  end
+
+  # The site's own index entry lists its published tours.
+  def reindex_tour_set
+    tour_set = TourSet.find_by(subdir: Apartment::Tenant.current)
+    return unless tour_set
+
+    ReindexJob.perform_later(tenant: tour_set.subdir, class_name: 'TourSet', id: tour_set.id)
   end
 
   # Bounds around the tour's stops, padded by an eighth on each side.
@@ -343,14 +360,7 @@ class Tour < ContentBase
   private
 
   def changes_site_listing?
-    destroyed? || saved_changes.keys.intersect?(['published', 'title', 'is_geo'])
-  end
-
-  def reindex_tour_set
-    tour_set = TourSet.find_by(subdir: Apartment::Tenant.current)
-    return unless tour_set
-
-    ReindexJob.perform_later(tenant: tour_set.subdir, class_name: 'TourSet', id: tour_set.id)
+    destroyed? || saved_changes.keys.intersect?(['published', 'title', 'is_geo', 'open_geographies_endpoint'])
   end
 
   def refresh_open_geographies_card

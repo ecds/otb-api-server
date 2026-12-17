@@ -31,6 +31,33 @@ RSpec.describe(RefreshOpenGeographiesCardJob) do
     expect(ReindexService).to(have_received(:call).with(tour))
   end
 
+  describe "the site's entry in the list of sites" do
+    let(:tour_set) { create(:tour_set) }
+    let(:tenant) { tour_set.subdir }
+
+    def refresh(tour)
+      clear_enqueued_jobs
+      described_class.perform_now(tenant:, id: tour.id)
+      enqueued_jobs.count { |job| job[:job] == ReindexJob && job[:args].first['class_name'] == 'TourSet' }
+    end
+
+    def site_tour(**)
+      Apartment::Tenant.switch(tenant) { create(:tour, open_geographies_endpoint: url, **) }
+    end
+
+    it 'is refreshed when the stops change, and not otherwise' do
+      og_responds
+      tour = site_tour(published: true)
+      expect(refresh(tour)).to(eq(1))
+      expect(refresh(tour)).to(eq(0))
+    end
+
+    it "isn't refreshed for an unpublished tour" do
+      og_responds
+      expect(refresh(site_tour(published: false))).to(eq(0))
+    end
+  end
+
   it "keeps the last values when Open Geographies can't be read" do
     og_responds
     described_class.perform_now(tenant:, id: tour.id)

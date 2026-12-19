@@ -119,6 +119,8 @@ module OpenGeographies
         embed = Embed.call(medium[:embed_url])
         alt_text = medium[:alt_text].presence
         {
+          # OG media have no filename, so a link to one uses its uuid.
+          id: medium[:uuid],
           title: medium[:name],
           alt_text:,
           # Created outside OpenTour, so an image without alt text is published
@@ -140,6 +142,7 @@ module OpenGeographies
     def audio(medium)
       picture = medium[:thumbnail] || medium[:preview]
       {
+        id: medium[:uuid],
         title: medium[:name],
         alt_text: medium[:alt_text].presence,
         decorative: medium[:alt_text].blank?,

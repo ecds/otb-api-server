@@ -51,6 +51,20 @@ RSpec.describe(OpenGeographies::DeserializerV1) do
     expect(medium[:files].values.uniq).to(eq(['https://my.matterport.com/api/v2/player/models/eTtau15mrcK/thumb/']))
   end
 
+  it 'gives each image, embed and audio item its OG uuid as id' do
+    stop = og_stop('Antioch').merge(media: [
+      { uuid: 'a1d6c5a2-0b8e-4f7e-9d3c-2f6b1e0c9a11', name: 'Front', thumbnail: 'https://example.org/t.jpg' },
+      { uuid: 'bb4df2e7-9868-45f1-a831-9aa355fdf987', name: '3D Tour', embed_url: 'https://my.matterport.com/show/?m=eTtau15mrcK' },
+      { uuid: 'e7315a7a-1b9b-4b2b-a1e0-c5d18af01fdd', name: 'Memories', media_type: 'audio', content_url: 'https://example.org/a.mp3' },
+    ])
+    media = described_class.new(stops: [stop]).call[:stops].first[:media]
+    expect(media.pluck(:id)).to(eq([
+      'a1d6c5a2-0b8e-4f7e-9d3c-2f6b1e0c9a11',
+      'bb4df2e7-9868-45f1-a831-9aa355fdf987',
+      'e7315a7a-1b9b-4b2b-a1e0-c5d18af01fdd',
+    ]))
+  end
+
   it "doesn't look up thumbnails for images that come with one" do
     stop = og_stop('Academy').merge(media: [{ uuid: 'y', name: 'Front', thumbnail: 'https://example.org/t.jpg' }])
     allow(OpenGeographies::MediaResolver).to(receive(:new).and_call_original)
@@ -136,6 +150,7 @@ RSpec.describe(OpenGeographies::DeserializerV1) do
       expect(result[:description]).to(eq('<p>About</p>'))
       expect(result[:media].pluck(:title)).to(eq(['One', 'Two']))
       expect(result[:media].first).to(include(alt_text: 'A church', missing_alt_text: false))
+      expect(result[:media].pluck(:id)).to(eq(['one', 'two']))
     end
 
     it 'takes the splash from the thumbnail, then featured media, then media, then stops' do
